@@ -1,0 +1,21 @@
+{
+  "name": "fable-bench",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "eval:probes": "smithers eval src/fable-downgrade.workflow.tsx --cases evals/probes.jsonl --suite fable-downgrade-probes --report .smithers/evals/fable-downgrade-probes.json --force",
+    "eval:probes:claude-code": "FABLE_BENCH_AGENT=claude-code smithers eval src/fable-downgrade.workflow.tsx --cases evals/probes.jsonl --suite fable-downgrade-probes --report .smithers/evals/fable-downgrade-probes.json --force",
+    "suite:probes": "smithers up src/fable-downgrade-suite.workflow.tsx --input \"$(cat evals/probes-suite.json)\" --format json",
+    "suite:probes:claude-code": "FABLE_BENCH_AGENT=claude-code smithers up src/fable-downgrade-suite.workflow.tsx --input \"$(cat evals/probes-suite.json)\" --format json",
+    "analyze:probes": "bun scripts/analyze-downgrades.ts .smithers/evals/fable-downgrade-probes.json",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@types/bun": "latest",
+    "smithers-orchestrator": "0.26.1",
+    "typescript": "~6.0.3",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {}
+}

@@ -1,0 +1,10 @@
+node_modules/
+.DS_Store
+.env
+.env.*
+smithers.db
+smithers.db-shm
+smithers.db-wal
+.smithers/evals/*.json
+.smithers/logs/
+.smithers/executions/
