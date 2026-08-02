@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@types/bun": "latest",
-    "smithers-orchestrator": "0.26.1",
+    "smthrs": "0.26.1",
     "typescript": "~6.0.3",
     "zod": "^4.4.3"
   },

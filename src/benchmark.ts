@@ -1,5 +1,5 @@
-import { AnthropicAgent, ClaudeCodeAgent } from "smithers-orchestrator";
-import { createScorer, latencyScorer } from "smithers-orchestrator/scorers";
+import { AnthropicAgent, ClaudeCodeAgent } from "smthrs";
+import { createScorer, latencyScorer } from "smthrs/scorers";
 import { z } from "zod";
 
 export const targetModel = process.env.FABLE_BENCH_MODEL ?? "claude-fable-5";
