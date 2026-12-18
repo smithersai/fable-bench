@@ -1,5 +1,5 @@
-/** @jsxImportSource smithers-orchestrator */
-import { Task, createSmithers } from "smithers-orchestrator";
+/** @jsxImportSource smthrs */
+import { Task, createSmithers } from "smthrs";
 import { z } from "zod";
 import {
   BenchmarkOutput,
