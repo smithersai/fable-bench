@@ -56,6 +56,12 @@ bun run suite:probes:claude-code
 
 The suite workflow emits an `aggregateReport` output with per-case model observations, downgrade counts, scorer summaries, and learnings.
 
+The analyzer looks for `smithers.db` beside the report and in its parent directories before falling back to the working directory. It counts a run as completed when it has a nonblank run ID and a `finished` or `completed` status. Conflicting IDs or statuses exclude the case. A failed eval assertion can still describe a completed run.
+
+Both reports prefer per-model trace usage over token-event labels within each case. Only completed cases with recognizable Opus or Fable usage count toward `classifiedCases`. If both appear, Opus takes precedence. Completed cases with missing or unrecognized usage count toward `unclassifiedCases`. The `downgradeRate` is the Opus count divided by `classifiedCases`, or `null` if none could be classified.
+
+Run `bun test scripts` to check the reporting logic offline against synthetic SQLite data.
+
 ## Case Files
 
 - `evals/probes.jsonl`: the two small smoke-test cases used by `smithers eval`.

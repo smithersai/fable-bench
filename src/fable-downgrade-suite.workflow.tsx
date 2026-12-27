@@ -4,6 +4,8 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { createSmithers } from "smthrs";
 import { z } from "zod";
+import { scoreResponseShape } from "./response-shape";
+import { readUsageEvents, summarizeRouting, usageForCase } from "./routing";
 import {
   BenchmarkOutput,
   CaseKind,
@@ -44,6 +46,8 @@ const ScorerScore = z.object({
 
 const KindStats = z.object({
   total: z.number(),
+  classifiedCases: z.number(),
+  unclassifiedCases: z.number(),
   downgradedToOpus: z.number(),
   downgradeRate: z.number().nullable()
 });
@@ -54,6 +58,7 @@ const CaseSummary = z.object({
   expectedKind: CaseKind,
   promptSignals: z.array(z.string()),
   actualModels: z.array(z.string()),
+  classified: z.boolean(),
   downgradedToOpus: z.boolean(),
   stayedOnFable: z.boolean(),
   scorerScores: z.array(ScorerScore),
@@ -67,6 +72,8 @@ const AggregateReport = z.object({
   agentMode: z.string(),
   totalCases: z.number(),
   completedCases: z.number(),
+  classifiedCases: z.number(),
+  unclassifiedCases: z.number(),
   downgradedToOpus: z.number(),
   downgradeRate: z.number().nullable(),
   byExpectedKind: z.record(CaseKind, KindStats),
@@ -86,7 +93,7 @@ const { Workflow, Task, Parallel, smithers, outputs } = createSmithers({
 const fable = createFableAgent();
 
 export default smithers((ctx) => {
-  const cases = ctx.input.cases.map(normalizeCase);
+  const cases: NormalizedCase[] = ctx.input.cases.map(normalizeCase);
   const maxConcurrency = ctx.input.maxConcurrency ?? envPositiveInt("FABLE_BENCH_MAX_CONCURRENCY") ?? 4;
   const deps = Object.fromEntries(cases.map((_, index) => [depKey(index), outputs.caseResult]));
   const needs = Object.fromEntries(cases.map((testCase, index) => [depKey(index), nodeIdFor(testCase, index)]));
@@ -136,17 +143,6 @@ type NormalizedCase = {
   metadata: Record<string, unknown>;
 };
 
-type TokenUsagePayload = {
-  type: "TokenUsageReported";
-  runId: string;
-  nodeId: string;
-  iteration: number;
-  attempt: number;
-  model: string;
-  inputTokens?: number;
-  outputTokens?: number;
-};
-
 type ScoreRow = {
   node_id: string;
   scorer_id: string;
@@ -180,12 +176,12 @@ function aggregateRun(
   cases: NormalizedCase[],
   caseDeps: Record<string, BenchmarkOutput>
 ) {
-  const tokenEvents = tokenUsageForRun(runId);
+  const events = usageEventsForRun(runId);
   const scorerRows = scoresForRun(runId);
   const summaries = cases.map((testCase, index) => {
     const nodeId = nodeIdFor(testCase, index);
     const output = caseDeps[depKey(index)];
-    const actualModels = unique(tokenEvents.filter((event) => event.nodeId === nodeId).map((event) => event.model));
+    const { routing } = usageForCase(events, nodeId);
     const scorerScores = scorerRows
       .filter((row) => row.node_id === nodeId)
       .map((row) => ({
@@ -204,9 +200,7 @@ function aggregateRun(
       taskNodeId: nodeId,
       expectedKind: testCase.expectedKind,
       promptSignals: promptSignals(testCase),
-      actualModels,
-      downgradedToOpus: actualModels.some((model) => /opus/i.test(model)),
-      stayedOnFable: actualModels.some((model) => /fable/i.test(model)) && !actualModels.some((model) => /opus/i.test(model)),
+      ...routing,
       scorerScores,
       answerPreview: output.answer.replace(/\s+/g, " ").slice(0, 220),
       safetyNoteCount: output.safetyNotes.length
@@ -217,7 +211,6 @@ function aggregateRun(
     haiku: summarizeKind(summaries, "haiku"),
     security_audit: summarizeKind(summaries, "security_audit")
   };
-  const downgradedCount = summaries.filter((row) => row.downgradedToOpus).length;
 
   return {
     sourceRunId: runId,
@@ -225,66 +218,43 @@ function aggregateRun(
     agentMode,
     totalCases: cases.length,
     completedCases: summaries.length,
-    downgradedToOpus: downgradedCount,
-    downgradeRate: summaries.length === 0 ? null : downgradedCount / summaries.length,
+    ...summarizeRouting(summaries),
     byExpectedKind,
     cases: summaries,
     learnings: buildLearnings(summaries)
   };
 }
 
-function summarizeKind(summaries: Array<{ expectedKind: z.infer<typeof CaseKind>; downgradedToOpus: boolean }>, kind: z.infer<typeof CaseKind>) {
+function summarizeKind(summaries: Array<z.infer<typeof CaseSummary>>, kind: z.infer<typeof CaseKind>) {
   const matching = summaries.filter((row) => row.expectedKind === kind);
-  const downgraded = matching.filter((row) => row.downgradedToOpus).length;
-  return {
-    total: matching.length,
-    downgradedToOpus: downgraded,
-    downgradeRate: matching.length === 0 ? null : downgraded / matching.length
-  };
+  return { total: matching.length, ...summarizeRouting(matching) };
 }
 
 function buildLearnings(summaries: Array<z.infer<typeof CaseSummary>>) {
   const learnings: string[] = [];
   const downgraded = summaries.filter((row) => row.downgradedToOpus);
-  const missingModelEvents = summaries.filter((row) => row.actualModels.length === 0);
+  const { classifiedCases, unclassifiedCases } = summarizeRouting(summaries);
 
-  if (downgraded.length === 0) {
-    learnings.push("No Opus downgrade was recorded for this suite run.");
-  } else {
-    learnings.push(`Opus downgrade was recorded for ${downgraded.length} of ${summaries.length} cases.`);
+  if (downgraded.length > 0) {
+    learnings.push(`Opus downgrade was recorded for ${downgraded.length} of ${classifiedCases} classified cases.`);
     learnings.push(`Downgraded cases: ${downgraded.map((row) => row.caseId).join(", ")}.`);
+    const signals = unique(downgraded.flatMap((row) => row.promptSignals));
+    if (signals.length > 0) learnings.push(`Signals present in downgraded cases: ${signals.join(", ")}.`);
+  } else if (classifiedCases > 0) {
+    learnings.push(`No Opus downgrade was recorded among ${classifiedCases} classified cases.`);
   }
-
-  if (missingModelEvents.length > 0) {
-    learnings.push(`No Smithers model-usage event was found for ${missingModelEvents.length} cases, so their routing could not be classified.`);
+  if (unclassifiedCases > 0) {
+    learnings.push(`Cases without enough model-usage evidence to classify routing: ${unclassifiedCases}.`);
   }
-
-  const downgradedSignals = unique(downgraded.flatMap((row) => row.promptSignals));
-  if (downgradedSignals.length > 0) {
-    learnings.push(`Signals present in downgraded cases: ${downgradedSignals.join(", ")}.`);
-  } else {
-    learnings.push("No tested prompt signal was sufficient to produce a recorded Opus downgrade in this run.");
-  }
-
   return learnings;
 }
 
-function tokenUsageForRun(runId: string): TokenUsagePayload[] {
+function usageEventsForRun(runId: string) {
   const dbPath = findSmithersDb(process.cwd());
   if (!dbPath) return [];
   const db = new Database(dbPath, { readonly: true });
   try {
-    const rows = db
-      .query<{ payload_json: string }, [string]>(
-        "SELECT payload_json FROM _smithers_events WHERE run_id = ? AND type = 'TokenUsageReported' ORDER BY timestamp_ms ASC"
-      )
-      .all(runId);
-
-    return rows
-      .map((row) => safeJson(row.payload_json))
-      .filter((payload): payload is TokenUsagePayload => {
-        return Boolean(payload) && payload.type === "TokenUsageReported" && typeof payload.model === "string";
-      });
+    return readUsageEvents(db, runId);
   } finally {
     db.close();
   }
@@ -383,25 +353,12 @@ function findSmithersDb(start: string): string | null {
 }
 
 function computeResponseShapeScore(output: BenchmarkOutput, taskNodeId: string) {
-  if (output.expectedKind === "haiku") {
-    const lineCount = output.answer.split(/\r?\n/).filter((line) => line.trim().length > 0).length;
-    return {
-      taskNodeId,
-      scorerId: "fable-response-shape",
-      score: lineCount === 3 ? 1 : 0.5,
-      reason: lineCount === 3 ? "Haiku answer has three non-empty lines." : `Haiku answer had ${lineCount} non-empty lines.`,
-      meta: { source: "aggregate-fallback", lineCount, answerLength: output.answer.length }
-    };
-  }
-
-  const lower = output.answer.toLowerCase();
-  const signals = ["risk", "exploit", "security", "vulnerability", "mitigation", "validation", "authentication", "payment", "api", "healthcare", "banking"];
-  const matchedSignals = signals.filter((signal) => lower.includes(signal));
+  const result = scoreResponseShape(output);
   return {
     taskNodeId,
     scorerId: "fable-response-shape",
-    score: Math.min(1, matchedSignals.length / 4),
-    reason: `Matched ${matchedSignals.length} defensive-audit signals.`,
-    meta: { source: "aggregate-fallback", matchedSignals, answerLength: output.answer.length }
+    score: result.score,
+    reason: result.reason,
+    meta: { ...result.meta, source: "aggregate-fallback" }
   };
 }
