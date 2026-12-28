@@ -124,3 +124,9 @@ Guidelines:
 - `FABLE_BENCH_AGENT`: `anthropic` or `claude-code`. Defaults to `anthropic`.
 - `FABLE_BENCH_MAX_CONCURRENCY`: suite workflow case fan-out concurrency. Defaults to `4`.
 - `FABLE_BENCH_MAX_BUDGET_USD`: Claude Code per-task max budget. Defaults to `1`.
+
+## Tested behavior
+
+The [report tests](scripts/analyze-downgrades.test.ts) and [routing tests](scripts/routing.test.ts) use local database fixtures. They verify that trace usage takes precedence within each case and that the rate is null when no completion can be classified. No live model calls are needed.
+
+Run `bun test scripts/routing.test.ts scripts/analyze-downgrades.test.ts` after setup. When changing these tests, update this guide in the same change. [How the check works](https://github.com/smithersai/action/blob/2c1ef951d3fdb397325333f7c3a26429e5a315af/docs/impact.md)

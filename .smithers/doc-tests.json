@@ -1,0 +1,6 @@
+{
+  "README.md": [
+    "scripts/analyze-downgrades.test.ts",
+    "scripts/routing.test.ts"
+  ]
+}
