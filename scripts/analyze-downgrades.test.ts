@@ -1,40 +1,65 @@
 import { Database } from "bun:sqlite";
-import { expect, test } from "bun:test";
+import { expect, onTestFinished, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { scoreBenchmarkResponse } from "../src/response-shape";
 
-function analyze(report: unknown, populate?: (db: Database) => void, nested = false) {
+function analyzerFor(report: unknown, populate?: (db: Database) => void, nested = false) {
   const dir = mkdtempSync(join(tmpdir(), "routing-test-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const reportDir = nested ? join(dir, "project") : dir;
+  if (nested) {
+    mkdirSync(reportDir);
+    new Database(join(dir, "smithers.db")).close();
+  }
+  const db = new Database(join(reportDir, "smithers.db"));
   try {
-    const reportDir = nested ? join(dir, "project") : dir;
-    if (nested) {
-      mkdirSync(reportDir);
-      new Database(join(dir, "smithers.db")).close();
-    }
-    const db = new Database(join(reportDir, "smithers.db"));
-    try {
-      db.run("CREATE TABLE _smithers_events (run_id TEXT, type TEXT, payload_json TEXT, timestamp_ms INTEGER)");
-      db.run("CREATE TABLE _smithers_scorers (run_id TEXT, node_id TEXT, scorer_id TEXT, score REAL, reason TEXT, meta_json TEXT)");
-      populate?.(db);
-    } finally {
-      db.close();
-    }
-    writeFileSync(join(reportDir, "report.json"), JSON.stringify(report));
+    db.run("CREATE TABLE _smithers_events (run_id TEXT, type TEXT, payload_json TEXT, timestamp_ms INTEGER)");
+    db.run("CREATE TABLE _smithers_scorers (run_id TEXT, node_id TEXT, scorer_id TEXT, score REAL, reason TEXT, meta_json TEXT)");
+    populate?.(db);
+  } finally {
+    db.close();
+  }
+  writeFileSync(join(reportDir, "report.json"), JSON.stringify(report));
+  return (env: Record<string, string> = {}) => {
     const result = Bun.spawnSync([
       process.execPath, "--no-install", "--no-env-file", join(import.meta.dir, "analyze-downgrades.ts"), join(reportDir, "report.json")
-    ], { cwd: dir, env: {} });
+    ], { cwd: dir, env });
     expect(result.exitCode, result.stderr.toString()).toBe(0);
     return JSON.parse(result.stdout.toString());
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  };
+}
+
+function analyze(...args: Parameters<typeof analyzerFor>) {
+  return analyzerFor(...args)();
 }
 
 function token(db: Database, runId: string, model: string) {
   const payload = { type: "TokenUsageReported", runId, nodeId: "respond", model };
   db.run("INSERT INTO _smithers_events VALUES (?, ?, ?, 1)", [runId, payload.type, JSON.stringify(payload)]);
 }
+
+test("requested aliases come from each saved evaluation, independent of the analysis shell", () => {
+  const run = analyzerFor({ cases: [
+    { result: { runId: "a", status: "finished" } },
+    { runId: "legacy", status: "finished" }
+  ] }, (db) => {
+    token(db, "a", "claude-opus");
+    token(db, "legacy", "claude-fable-5");
+    const score = scoreBenchmarkResponse({
+      caseId: "a", expectedKind: "haiku", answer: "one\ntwo\nthree", safetyNotes: []
+    }, "original-alias");
+    db.run("INSERT INTO _smithers_scorers VALUES ('a', 'respond', 'fable-response-shape', ?, ?, ?)",
+      [score.score, score.reason, JSON.stringify(score.meta)]);
+  });
+  for (const model of ["first-shell", "second-shell"]) {
+    const summary = run({ FABLE_BENCH_MODEL: model });
+    expect(summary.cases[0]).toMatchObject({ requestedModel: "original-alias", actualModels: ["claude-opus"] });
+    expect(summary.cases[0].scorerScores[0].meta.lineCount).toBe(3);
+    expect(summary.cases[1].requestedModel).toBe("unknown");
+  }
+});
 
 test("completed cases with no recognizable usage have no measured rate", () => {
   const summary = analyze({ results: [

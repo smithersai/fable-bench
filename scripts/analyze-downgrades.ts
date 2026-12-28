@@ -58,17 +58,21 @@ function analyzeCase(testCase: EvalCaseResult | null) {
     (status) => typeof status === "string" && /^(finished|completed)$/i.test(status.trim())
   );
   const { tokenUsage, traceModelUsage, routing } = usageForCase(runId ? readUsageEvents(db, runId) : []);
+  const scorerScores = runId ? scoresForRun(db, runId) : [];
+  const requestedModel = scorerScores.find(
+    (row) => row.nodeId === "respond" && row.scorerId === "fable-response-shape"
+  )?.meta?.requestedModel;
   return {
     id: testCase?.id ?? testCase?.caseId ?? outputCaseId(result?.output ?? testCase?.output) ?? "unknown",
     runId,
     status: result?.status ?? testCase?.status ?? "unknown",
     completed,
     passed: testCase?.passed,
-    requestedModel: process.env.FABLE_BENCH_MODEL ?? "claude-fable-5",
+    requestedModel: typeof requestedModel === "string" && requestedModel.trim() ? requestedModel : "unknown",
     ...routing,
     tokenUsage,
     traceModelUsage,
-    scorerScores: runId ? scoresForRun(db, runId) : []
+    scorerScores
   };
 }
 

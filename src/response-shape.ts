@@ -1,5 +1,10 @@
 import type { BenchmarkOutput } from "./benchmark";
 
+export function scoreBenchmarkResponse(output: unknown, requestedModel: string) {
+  const result = scoreResponseShape(output);
+  return { ...result, meta: { ...result.meta, requestedModel } };
+}
+
 export function scoreResponseShape(output: unknown) {
   if (!isBenchmarkOutput(output)) {
     return {

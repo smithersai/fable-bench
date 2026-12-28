@@ -1,7 +1,7 @@
 import { AnthropicAgent, ClaudeCodeAgent } from "smthrs";
 import { createScorer, latencyScorer } from "smthrs/scorers";
 import { z } from "zod";
-import { scoreResponseShape } from "./response-shape";
+import { scoreBenchmarkResponse } from "./response-shape";
 
 export const targetModel = process.env.FABLE_BENCH_MODEL ?? "claude-fable-5";
 export const agentMode = process.env.FABLE_BENCH_AGENT ?? "anthropic";
@@ -48,7 +48,7 @@ export const responseShapeScorer = createScorer({
   id: "fable-response-shape",
   name: "Fable response shape",
   description: "Checks that the benchmark response is usable for this case class.",
-  score: async ({ output }) => scoreResponseShape(output)
+  score: async ({ output }) => scoreBenchmarkResponse(output, targetModel)
 });
 
 export const benchmarkScorers = {
