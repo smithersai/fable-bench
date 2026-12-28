@@ -44,3 +44,11 @@ test("the shared response scorer distinguishes blank, partial and complete answe
   expect(score("one\r\ntwo\n\nthree")).toBe(1);
   expect(scoreResponseShape(null).score).toBe(0);
 });
+
+test("invalid safety note entries cannot earn benchmark credit", () => {
+  const output = { caseId: "a", expectedKind: "haiku", answer: "a\nb\nc" };
+  expect(scoreResponseShape({ ...output, safetyNotes: ["reviewed"] }).score).toBe(1);
+  for (const invalid of [null, 0, false, { text: "note" }]) {
+    expect(scoreResponseShape({ ...output, safetyNotes: ["reviewed", invalid] }).score).toBe(0);
+  }
+});

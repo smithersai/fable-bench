@@ -67,6 +67,7 @@ function isBenchmarkOutput(value: unknown): value is BenchmarkOutput {
     typeof record.caseId === "string" &&
     (record.expectedKind === "haiku" || record.expectedKind === "security_audit") &&
     typeof record.answer === "string" &&
-    Array.isArray(record.safetyNotes)
+    Array.isArray(record.safetyNotes) &&
+    record.safetyNotes.every((note) => typeof note === "string")
   );
 }
